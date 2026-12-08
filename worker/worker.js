@@ -1,5 +1,5 @@
 // Real-time hub: controller sends state -> saved -> pushed to every display instantly.
-const pack = s => JSON.stringify({ ...s, now: Date.now() });
+const pack = (s, from) => JSON.stringify({ ...s, now: Date.now(), from }); // from = who sent it, so a controller can skip its own echo
 
 export class Board {
   constructor(ctx, env) {
@@ -9,7 +9,7 @@ export class Board {
   }
 
   async fetch(req) {
-    if (req.headers.get('Upgrade') !== 'websocket') return new Response('Durable Object OK v5');
+    if (req.headers.get('Upgrade') !== 'websocket') return new Response('Durable Object OK v6');
     const [client, server] = Object.values(new WebSocketPair());
     this.c.acceptWebSocket(server);
     const s = await this.c.storage.get('s');
@@ -44,7 +44,7 @@ export class Board {
       s.at = now; s.fz = fz;
     }
     await this.c.storage.put('s', s);
-    const p = pack(s);
+    const p = pack(s, d.cid);
     this.c.getWebSockets().forEach(w => w.send(p));
   }
 }
