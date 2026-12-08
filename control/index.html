@@ -114,7 +114,8 @@ const WS = "wss://volley-board.doramongameing.workers.dev" + (BD ? "?b=" + BD : 
 const REPO = "iamshika/vbsb"; // GitHub user/repo that hosts the /fonts folder
 const q = id => document.getElementById(id), EZ = "cubic-bezier(0.109,0.575,0.333,0.974)";
 const FN = { n:"ชื่อทีม", b:"แบนเนอร์", s:"หัวข้อย่อย", p:"คะแนน", t:"ตัวจับเวลา", e:"เซต" };
-let key = localStorage.k || "", ws, got = 0;
+let key = localStorage.k || "", ws, got = 0, fresh = 0; // fresh: this connection has received the Worker's latest state, so our copy is safe to send
+const CID = Math.random().toString(36).slice(2); // identifies this page, so the Worker's echo of our own change can be ignored
 let S = { t:["เหย้า","เยือน"], c:["#ff0033","#19c6ff"], rec:["",""], logo:["",""],
   sc:[[0,0],[0,0],[0,0],[0,0],[0,0]], set:0, to:[0,0], srv:null, hs:false, timer:true, pz:5, tmo:2, dur:0, tid:0, ev:"r",
   ml:false, ls:[], ms:5, as:true, li:0, mode:"g", tt:null, wl:["warming-up"],
@@ -220,7 +221,7 @@ function view(m){ if(m === shown) return;
   else open(); }
 
 let st; function sendSoon(){ clearTimeout(st); st = setTimeout(send, 300); } // colour picker fires continuously: send once it settles
-function send(){ if(ws&&ws.readyState==1) ws.send(JSON.stringify({key,state:S})); render(); }
+function send(){ if(ws&&ws.readyState==1&&(fresh||!got)) ws.send(JSON.stringify({key,state:S,cid:CID})); render(); } // never send an out-of-date copy over newer data
 function fill(){ [0,1].forEach(i=>{ q("t"+i).value=S.t[i]; q("r"+i).value=S.rec[i]; PK[i]&&PK[i].ext(S.c[i]); q("l"+i).value=S.logo[i]; syncLogo(i); });
   q("tg").checked=S.timer; q("ts").value=S.pz||5; q("tm").value=S.tmo;
   q("ml").checked=S.ml; q("ls").value=S.ls.join("\n"); q("wl").value=S.wl.join("\n"); q("ms").value=S.ms; q("as").checked=S.as;
@@ -264,18 +265,20 @@ function syncLogo(i, typing){ const u = S.logo[i] || "", sel = q("lp"+i), im = q
 let lastRx = 0, rt;
 function conn(){ clearTimeout(rt);
   if(ws){ ws.onclose = ws.onmessage = ws.onopen = null; try{ ws.close(); }catch(_){} }
-  const w = ws = new WebSocket(WS); lastRx = Date.now();
+  const w = ws = new WebSocket(WS); lastRx = Date.now(); fresh = 0;
   w.onopen = () => { q("s").textContent="ออนไลน์" + (BD ? " · บอร์ด: " + BD : ""); q("s").className="ok"; w.send(JSON.stringify({key,check:1})); };
   w.onclose = () => { if(ws !== w) return; q("s").textContent="เชื่อมต่อ "+WS.split("?")[0]+" ไม่ได้ (กำลังลองใหม่)"; q("s").className=""; rt = setTimeout(conn,1000); };
   w.onmessage = e => { lastRx = Date.now(); if(e.data === "pong") return; let d; try{ d = JSON.parse(e.data); }catch(_){ return; }
     if(d.ok){ if(!got) send(); }
     else if(d.err){ localStorage.removeItem("k"); alert(d.err==2 ? "ลองผิดหลายครั้งเกินไป รอ 1 นาที" : "PIN ไม่ถูกต้อง"); location.reload(); }
-    else if(got){ if(d.mode !== S.mode || d.tt !== S.tt){ S.mode=d.mode; S.tt=d.tt; render(); } } // another controller changed the mode
-    else { got=1; S={...S,...d}; fill(); render(); } }; }
+    else if(d.from !== CID){ // the Worker's full state: first load, reconnect, or another controller's change. Always take it.
+      const {from, now, ...r} = d, a = document.activeElement, typed = a && a.matches("input:not([type=checkbox]),textarea") ? a.value : null;
+      got = fresh = 1; S = {...S, ...r}; fill(); render(); if(typed !== null) a.value = typed; } }; } // keep what the person is typing
 // same self-healing as the display: ping the Worker, reconnect when the line has gone quiet
 setInterval(() => { if(!ws || ws.readyState > 1) return;
   if(Date.now() - lastRx > 40000) conn(); else if(ws.readyState === 1) ws.send("ping"); }, 15000);
 addEventListener("online", () => { if(key && !document.hidden) conn(); });
+document.addEventListener("visibilitychange", () => { if(key && !document.hidden) conn(); }); // tab/phone woke up: reconnect to pull the newest state before any tap
 // Board selector: the boards this device has opened are remembered; picking one reopens the panel on that board
 const cleanB = n => String(n || "").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 32);
 function boards(){ let L; try{ L = JSON.parse(localStorage.bl || "[]"); }catch(_){ L = []; } if(!Array.isArray(L)) L = [];
@@ -290,14 +293,14 @@ function copyU(){ const u = q("bu"), b = q("bcp"), t = b.textContent; u.value = 
   else { u.select(); try{ document.execCommand("copy"); ok(); }catch(_){} } }
 (function(){ q("bs").innerHTML = '<option value="">บอร์ดหลัก (ลิงก์เดิม)</option>' + boards().map(n => `<option value="${n}">${n}</option>`).join("");
   q("bs").value = BD; q("bu").value = dispUrl(); q("bsum").textContent = "สนาม / บอร์ด: " + (BD || "บอร์ดหลัก"); })();
-// Team presets: name + colour + logo, kept on this device. Records are per match, so they are not saved.
+// Team presets: name + colour + logo + record, kept on this device.
 let TP = []; try{ TP = JSON.parse(localStorage.tp || "[]"); if(!Array.isArray(TP)) TP = []; }catch(_){ TP = []; }
 function fillPre(sel){ q("pr").innerHTML = TP.length ? TP.map((p,i) => `<option value="${i}">${esc(p.n)}</option>`).join("") : '<option value="">ยังไม่มีทีมที่บันทึกไว้</option>'; if(sel != null) q("pr").value = sel; }
 function keepPre(sel){ try{ localStorage.tp = JSON.stringify(TP); }catch(_){} fillPre(sel); }
 function savePre(i, b){ const n = S.t[i].trim(); if(!n) return;
-  const p = { n, c:S.c[i], logo:S.logo[i] }, k = TP.findIndex(x => x.n === n); if(k < 0) TP.push(p); else TP[k] = p;
+  const p = { n, c:S.c[i], logo:S.logo[i], rec:S.rec[i] }, k = TP.findIndex(x => x.n === n); if(k < 0) TP.push(p); else TP[k] = p;
   keepPre(k < 0 ? TP.length - 1 : k); const t = b.textContent; b.textContent = "บันทึกแล้ว ✓"; setTimeout(() => b.textContent = t, 1500); }
-function usePre(i){ const p = TP[+q("pr").value]; if(!p) return; S.t[i] = p.n; S.c[i] = p.c; S.logo[i] = p.logo || ""; fill(); send(); }
+function usePre(i){ const p = TP[+q("pr").value]; if(!p) return; S.t[i] = p.n; S.c[i] = p.c; S.logo[i] = p.logo || ""; S.rec[i] = p.rec || ""; fill(); send(); }
 function delPre(){ const k = +q("pr").value; if(!TP[k] || !confirm("ลบทีม " + TP[k].n + " ออกจากรายการ?")) return; TP.splice(k, 1); keepPre(); }
 fillPre();
 fill(); render(); loadFonts(); loadImgs();
